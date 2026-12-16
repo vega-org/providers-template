@@ -58,19 +58,47 @@ providers/
 
 The `manifest.json` file located in the root of the repository defines the metadata for all providers included in your repository. The Vega app reads this manifest to discover, display, and configure your providers.
 
-**Example `manifest.json`:**
+**Example `manifest.json` (backward-compatible array format):**
 ```json
 [
+  {
+    "type": "source",
+    "name": "My Provider Source",
+    "disabled": true
+  },
   {
     "display_name": "My Provider",
     "value": "myProvider",
     "version": "1.0",
     "icon": "",
     "type": "global",
+    "hasSettings": true,
     "disabled": false
   }
 ]
 ```
+
+**Source display name options:**
+- **Array metadata entry (backward-compatible):** Add `{ "type": "source", "name": "My Provider Source", "disabled": true }` as the first item in the array. Newer Vega Mobile and Desktop builds show `name` in the source picker and provider cards, while older builds skip it safely because `"disabled": true` is set and `value` is omitted.
+- **Object format (newer builds / local bundles):**
+  ```json
+  {
+    "name": "My Provider Source",
+    "providers": [
+      {
+        "display_name": "My Provider",
+        "value": "myProvider",
+        "version": "1.0",
+        "icon": "",
+        "type": "global",
+        "hasSettings": true,
+        "disabled": false
+      }
+    ]
+  }
+  ```
+  *(Older Vega app versions expect a top-level array `[...]` and will reject object manifests.)*
+- If no source `name` is provided, the app falls back to the repository author or URL.
 
 - **`display_name`**: The human-readable name of your provider shown in the app.
 - **`value`**: The internal ID of your provider. This **must exactly match** the name of the folder you created in `providers/` (e.g., `myProvider`).

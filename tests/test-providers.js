@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { providerContext } = require("./provider-test-context");
+const { extractManifestProviders } = require("../provider-build-metadata");
 const rootDir = path.join(__dirname, "..");
 
 /**
@@ -59,7 +60,9 @@ class ProviderTester {
         console.log("⚠️  manifest.json not found");
         return [];
       }
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+      const manifest = extractManifestProviders(
+        JSON.parse(fs.readFileSync(manifestPath, "utf-8")),
+      );
       return manifest;
     } catch (error) {
       console.log("⚠️  Failed to load manifest:", error.message);

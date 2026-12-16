@@ -2,7 +2,7 @@ const esbuild = require("esbuild");
 const fs = require("fs");
 const path = require("path");
 const { minify } = require("terser");
-const {createProviderHeader} = require("./provider-build-metadata");
+const {createProviderHeader, extractManifestProviders} = require("./provider-build-metadata");
 
 const SKIP_MINIFY = process.env.SKIP_MINIFY === "true";
 
@@ -19,7 +19,9 @@ const providerDirs = fs
   .map((dirent) => dirent.name);
 
 // Validate all stamps before clearing dist; never publish files with guessed versions.
-const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "manifest.json"), "utf8"));
+const manifest = extractManifestProviders(
+  JSON.parse(fs.readFileSync(path.join(__dirname, "manifest.json"), "utf8")),
+);
 const providerHeaders = new Map(providerDirs.map(name => [
   name, createProviderHeader(manifest.find(entry => entry.value === name)),
 ]));
