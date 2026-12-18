@@ -67,6 +67,8 @@ export interface Info {
   poster?: string;
   logo?: string;
   synopsis: string;
+  /** Set true for anime movies and series to enable anime trackers in Vega. */
+  isAnime?: boolean;
   imdbId: string;
   tmdbId?: string;
   type: string;
