@@ -107,6 +107,12 @@ The `manifest.json` file located in the root of the repository defines the metad
 - **`type`**: The scope of your provider (usually set to `"global"`).
 - **`disabled`**: If set to `true`, the app will hide and disable this provider.
 - **`adult`**: Optional boolean. Set `"adult": true` for providers intended for adults only. Compatible Vega Mobile builds show an **18+** badge and honor **Settings → Preferences → Hide 18+ providers**. Omitted values are unflagged.
+- **`capabilities`**: Optional array of `"catalog"`, `"stream"`, and/or `"search"`. Omit to keep existing regular provider behavior (`["catalog", "stream", "search"]`).
+  - **Regular provider:** `["catalog", "stream", "search"]` (Home, Feed, global search, playback, import source).
+  - **Catalog-only provider:** `["catalog"]` (Extensions + Feed only; titles open the Import dialog or already linked source). Needs only `catalog.ts` (which may also export `getPosts` and optional `getDetails`).
+  - **Searchable catalog (no playback):** `["catalog", "search"]`.
+  - **Streaming-only (no Home rows):** `["stream", "search"]`.
+  - See [Provider capabilities & catalog extensions](docs/provider-capabilities.md) for examples, filter configs, and hero metadata resolution.
 
 **Important:** Every time you add a new provider folder to `providers/`, you **must** add a corresponding entry to `manifest.json`!
 
@@ -121,7 +127,10 @@ The `manifest.json` file located in the root of the repository defines the metad
   - For example, if you define `{ title: "Popular Movies", filter: "/category/popular-movies" }`, then home-page heading will show "Popular Movies" and `/category/popular-movies` will be sent to `getPosts` as the `filter` argument. Your `getPosts` implementation should use this to fetch and return the relevant items (e.g., popular movies).
   - The same logic applies to `genres`: each genre object has a `title` (displayed as a heading) and a `filter` (used to fetch genre-specific items).
 - **Exports:**
-  - `catalog`: An array of objects with `title` and `filter` fields.
+  - `catalog`: An array of objects with `title` and `filter` fields (plus optional `hero`, `filters`, and `customFilters`).
+  - `getPosts({ filter, page, filters, providerValue, signal, providerContext })`: (optional, for single-file catalog-only extensions when `posts.ts` is omitted).
+  - `getDetails({ id, link, providerValue, signal, providerContext })`: (optional) Returns extra hero metadata (`background`, `logo`, `description`, `genres`, `rating`, `year`, `ids`).
+- **Configurable filters:** Each catalog entry may declare `filters` (`contentType`, `genre`, `year`, `season`, `language`, `timePeriod`, `sortBy`) and `customFilters` (`select` / `toggle`). Vega renders the settings UI in Feed (and a filter button beside supported rows on Home) and passes saved selections in `filters`.
   - `genres`: (optional) An array for genre filters.
 
 ### 2. `meta.ts`
@@ -134,7 +143,7 @@ The `manifest.json` file located in the root of the repository defines the metad
 
 - **Purpose:** Fetches lists of items (posts) and handles search.
 - **Exports:**
-  - `getPosts({ filter, page, providerValue, signal, providerContext })`: Returns an array of `Post` objects for a given filter and page.
+  - `getPosts({ filter, page, filters, providerValue, signal, providerContext })`: Returns an array of `Post` objects for a given filter and page. Optional `Post` fields (`id`, `type`, `year`, `rating`, `background`, `logo`, `description`, `genres`, `isAnime`, `ids`) enrich Feed hero metadata and import matching.
   - `getSearchPosts({ searchQuery, page, providerValue, signal, providerContext })`: (optional) Returns search results as an array of `Post` objects.
 - **Hold to preview:** Return an optional `Post.preview` for a short provider-supplied video or animated image. The example provider includes a demo clip. See [the provider preview contract](docs/hold-to-preview.md).
 

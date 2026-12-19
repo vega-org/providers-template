@@ -102,13 +102,11 @@ class ProviderTester {
           return false;
         }
         // Check if it has required modules
-        const hasRequired = [
-          "catalog.js",
-          "posts.js",
-          "meta.js",
-          "stream.js",
-        ].every((file) => fs.existsSync(path.join(distPath, name, file)));
-        return hasRequired;
+        const caps = manifest.find((p) => p.value === name)?.capabilities;
+        const files = caps?.includes("catalog") && !caps.includes("stream")
+          ? ["catalog.js"]
+          : ["catalog.js", "posts.js", "meta.js", "stream.js"];
+        return files.every((file) => fs.existsSync(path.join(distPath, name, file)));
       });
 
     return providers;
@@ -162,7 +160,11 @@ class ProviderTester {
 
       // Step 2: Test getPosts with random filter
       console.log("\n📝 Step 2: Testing getPosts...");
-      const postsModule = this.loadModule(providerName, "posts");
+      const caps = this.loadManifest().find((p) => p.value === providerName)?.capabilities;
+      const catalogOnly = caps?.includes("catalog") && !caps.includes("stream");
+      const postsModule = catalogOnly && !fs.existsSync(path.join(rootDir, "dist", providerName, "posts.js"))
+        ? catalogModule
+        : this.loadModule(providerName, "posts");
       if (!postsModule || !postsModule.getPosts) {
         throw new Error("getPosts function not found");
       }
@@ -181,6 +183,11 @@ class ProviderTester {
 
       result.posts.success = true;
       result.posts.data = { count: posts.length };
+      if (catalogOnly) {
+        for (const stage of ["meta", "episodes", "stream"]) result[stage].skipped = true;
+        result.summary = { passed: 2, failed: 0, skipped: 3 };
+        return result;
+      }
       console.log(`   ✅ Got ${posts.length} posts`);
 
       // Pick random posts to test
