@@ -2,6 +2,11 @@
 
 Welcome to the Vega App Provider Template! Providers are JS scripts that run in a sandbox environment. This repository provides the structure and tools you need to create custom providers (extensions) for the Vega App.
 
+## Using AI agent to create provider 
+use skill ```$create-vega-provider```
+
+For example ```$create-vega-provider Create a provider for my local server; the base URL is example.com.```
+
 ## Getting Started
 
 Follow these steps to create your own providers:
