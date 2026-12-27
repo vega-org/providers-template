@@ -19,6 +19,8 @@ npm install
 ```
 
 ### 3. Create Your Provider
+Agents can use the [Create a Vega Provider skill](.agents/skills/create-vega-provider/SKILL.md) from the repository root. For example, `Use $create-vega-provider to build a catalog-only extension for https://example.org using the ID exampleCatalog.`
+
 There is a sample provider included in the `providers/example` folder to help you get started.
 - Review the code in `providers/example` to see how everything is connected.
 - Once you're ready, **delete the `example` folder** and create a new folder for your own provider (e.g., `providers/myProvider`).
@@ -107,6 +109,20 @@ The `manifest.json` file located in the root of the repository defines the metad
 - **`type`**: The scope of your provider (usually set to `"global"`).
 - **`disabled`**: If set to `true`, the app will hide and disable this provider.
 - **`adult`**: Optional boolean. Set `"adult": true` for providers intended for adults only. Compatible Vega Mobile builds show an **18+** badge and honor **Settings → Preferences → Hide 18+ providers**. Omitted values are unflagged.
+- **`moduleVersionHeader`**: Optional boolean. Signals that built bundles carry `// @vega-provider <value>` and `// @vega-version <version>` headers (automatically stamped after minification by `provider-build-metadata.js` during `npm run build`).
+- **`linkIdentity`**: Optional declarative object for matching equivalent title/episode links across catalogs in Watch Progress / Continue Watching (no regex or executable code):
+  ```json
+  "linkIdentity": {
+    "titleField": "malId",
+    "titlePrefix": "mal:",
+    "episodeField": "kitsuId",
+    "episodePrefix": "kitsu:",
+    "seriesSeparator": ":"
+  }
+  ```
+  - `titleField` / `episodeField` must match `/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/` (JSON keys inside stringified object links).
+  - `titlePrefix` / `episodePrefix` must be non-empty strings (≤ 64 chars); `seriesSeparator` is an optional single character.
+- **`disableCache`** — Set `"disableCache": true` on the provider entry to request fresh results in Vega Mobile. Omit it for normal caching. See [provider feedback and caching](docs/mobile-feedback-and-cache.md).
 - **`capabilities`**: Optional array of `"catalog"`, `"stream"`, and/or `"search"`. Omit to keep existing regular provider behavior (`["catalog", "stream", "search"]`).
   - **Regular provider:** `["catalog", "stream", "search"]` (Home, Feed, global search, playback, import source).
   - **Catalog-only provider:** `["catalog"]` (Extensions + Feed only; titles open the Import dialog or already linked source). Needs only `catalog.ts` (which may also export `getPosts` and optional `getDetails`).
@@ -156,6 +172,10 @@ The `manifest.json` file located in the root of the repository defines the metad
     - When `true`, the user is downloading the media (quick download or download sheet). Providers can prioritize download-friendly or download-only servers at the top of the returned array.
     - When `false` or omitted, providers should prioritize streaming-friendly servers (e.g. HLS/m3u8, direct streaming web players).
     - **Important:** Always return all available servers regardless of `isDownload`. The app will use the 1st server for Quick Download while enabling the user to choose alternative servers in the download dialog.
+  - **`downloadOptions?: DownloadOption[]` (optional, backward-compatible):**
+    - Attach `downloadOptions` alongside `link` and `type` when a stream offers selectable qualities or audio tracks for downloads (HLS media/variant playlists, separate HLS audio playlists via `audioLink`, direct `mp4`/`mkv` files, or provider-resolved clear DASH/CMAF `tracks` with optional byte ranges).
+    - Older Vega versions ignore `downloadOptions` and continue using `Stream.link` and `Stream.type` unchanged.
+    - Newer versions skip the picker when `downloadOptions` is omitted (preserving automatic HLS selection) or contains only one valid option, and prompt only for choices that actually exist (quality and/or audio). Keep each option's `id` stable across signed URL refreshes. See [download options in providers](docs/download-options.md).
 
 ### 5. `episodes.ts` (Optional)
 
@@ -183,6 +203,20 @@ The `manifest.json` file located in the root of the repository defines the metad
 - `axios`: For HTTP requests
 - `cheerio`: For HTML parsing
 - `commonHeaders`: Standard HTTP headers
+- `toast?` — [Show, update or dismiss a single in-app message](docs/mobile-feedback-and-cache.md), including countdowns.
+- `kvStore`: Isolated persistent key-value storage for settings and cached tokens
+- `openWebView(url, options)`: Interactive WAF/challenge solver returning `{ data, cookies, cookieMap, userAgent, url }`
+- `getCookies?(url)`: Reads existing cookies for this source author and URL without opening a WebView (may be undefined on older builds)
+
+## Sandbox Environment & Limits
+
+In Vega Mobile, provider modules run inside an isolated Web Worker inside a WebView:
+
+- **No Node.js built-ins or external NPM packages:** `require()` is stubbed to `() => ({})`. Bundle pure JS/TS only.
+- **Shadowed globals:** `globalThis`, `self`, `postMessage`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `Worker`, `SharedWorker`, `BroadcastChannel`, `indexedDB`, `caches`, and `importScripts` are passed as `undefined`. Guard any `globalThis` access; prefer `providerContext.kvStore` for persistent state.
+- **Networking:** Prefer `providerContext.axios` (with `commonHeaders` and `signal`). Even though `fetch` is shimmed, `axios` handles redirects, headers, and timeouts consistently.
+- **Execution timeout:** Invocations time out at `120_000ms` (`120s`). Avoid long serial fallback waterfalls — run independent fallback probes concurrently with bounded per-request timeouts.
+- **JSON-serializable returns & logs:** Return values are serialized with `JSON.parse(JSON.stringify(result ?? null))` (no functions, class instances, or circular refs). Console logs are relayed to app logs and capped at **32 messages per invocation** (2,000 chars each).
 
 This ensures all providers use the same tools and patterns, making code easier to maintain and extend.
 
@@ -264,7 +298,17 @@ export const getMeta = async function ({
     title: "Example Movie",
     synopsis: "A sample synopsis.",
     image: "https://example.com/image.jpg",
-    imdbId: "tt1234567",
+    imdbId: "tt1234567", // pass "" when unavailable (required in older types; optional in newer Vega Mobile)
+    // Optional metadata & tracking fields:
+    // poster: "https://example.com/poster.jpg",
+    // logo: "https://example.com/logo.png",
+    // tmdbId: 12345, // number | string
+    // isAnime: false,
+    // quickDownload: true,
+    // tags: ["Action", "2025"],
+    // cast: ["Actor Name"],
+    // rating: "7.8",
+    // webUrl: "https://example.com/title",
     type: "movie",
     linkList: [],
   };
@@ -299,6 +343,13 @@ export const getStream = async function ({
       link: "https://example.com/stream.m3u8",
       type: "m3u8",
       quality: "1080",
+      // Optional Stream fields:
+      // tag: "1.2 GB",
+      // tags: ["Multi-Audio", "4K"],
+      // headers: { Referer: "https://example.com/" },
+      // subtitles: [{ title: "English", language: "en", type: "text/vtt", uri: "https://example.com/en.vtt" }],
+      // skip: [{ title: "Intro", from: 0, to: 85 }],
+      // drm: { type: "clearkey", clearKeys: { "...": "..." } }, // see docs/provider-drm.md
     },
   ];
 };
@@ -360,6 +411,21 @@ linkList: [
 - If you use `directLinks`, the app will send the selected link directly to `getStream` when needed, skipping the need for an extra episode request.
 - If you use `episodesLink`, the app will call `getEpisodes` to fetch the episode list for that season or group.
 
+### Tracking metadata (`isAnime`, `seasonNumber`, `episodeNumber`)
+
+For AniList/MAL/Trakt/SIMKL tracking, populate these optional fields when available:
+
+- `Info.isAnime`: set `true` for anime titles (and `Info.tmdbId` as `number | string` when known).
+- `Link.seasonNumber`: season number for a season group in `linkList`.
+- `directLinks[].seasonNumber` / `directLinks[].episodeNumber` and `EpisodeLink.seasonNumber` / `EpisodeLink.episodeNumber`.
+- Return explicit API numbers directly. When scraping titles or URLs without structured episode fields, only return regex-parsed numbers when confident — omit rather than guess so tracking never records the wrong episode.
+
+### Quick download, skip intervals & server flags
+
+- `quickDownload?: boolean` on `Info`, `Link`, `directLinks[]`, or `EpisodeLink` controls whether Quick Download is offered for the title/group/episode.
+- `skip?: SkipInterval[]` (`{ title?: string; from: number; to: number }`, seconds) on `Stream`, `directLinks[]`, or `EpisodeLink` supplies intro/outro/recap skip buttons.
+- `nonStreamableServer?: string[]` / `nonDownloadableServer?: string[]` on `ProviderType` can mark servers that only support downloading or only streaming.
+
 This gives you flexibility to support both providers that need extra requests for episodes and those that can return all links up front.
 
 ---
@@ -398,6 +464,23 @@ export const getSettingsSchema = async function ({
 | `'toggle'` | Switch Toggle (On/Off) | `boolean` | `key`, `label`, `description?`, `defaultValue?: boolean` |
 | `'text'` | Text Input Field | `string` | `key`, `label`, `description?`, `placeholder?`, `defaultValue?: string` |
 | `'number'` | Numeric Input Field | `number` | `key`, `label`, `description?`, `min?`, `max?`, `defaultValue?: number` |
+| `'button'` | Action Button | *(no stored value)* | `key`, `label`, `description?`, `buttonLabel?` (requires `onSettingsAction`) |
+
+For `'button'` fields, export `onSettingsAction` from `settings.ts`:
+
+```ts
+export const onSettingsAction = async function ({
+  key,
+  providerContext,
+}: {
+  key: string;
+  providerContext: ProviderContext;
+}): Promise<void> {
+  if (key === "clearCache") {
+    await providerContext.kvStore.clear();
+  }
+};
+```
 
 ### Complete Example: `settings.ts`
 
@@ -534,6 +617,8 @@ export const getStream = async function ({
    - This will do full testing by picking random posts and episodes and testing end-to-end.
 2. Run `npm run test:provider -- provider_name function_name` (example: `npm run test:provider -- showbox getPosts`)
    - This is for testing a single function, such as getPosts, getSearchPosts, getStream, etc. After entering manually, enter the input.
+3. Run `npm run test:unit`
+   - Runs Node's built-in test runner (`node --test tests/provider-build-metadata.test.js`) to verify bundle header stamping. Add `tests/<provider>.test.cjs` unit tests for parsing/fixture regression tests when writing non-trivial providers.
 
 ### WAF verification and browser configuration
 

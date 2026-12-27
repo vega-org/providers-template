@@ -76,7 +76,38 @@ export interface StreamDrm {
   base64Certificate?: boolean;
 }
 
+/** Inclusive HTTP byte range (`bytes=start-end`). */
+export interface DownloadByteRange {
+  start: number;
+  end: number;
+}
+
+/** Clear, finite fragmented MP4 track, in playback order. Durations are seconds. */
+export interface DownloadTrack {
+  initUrl?: string;
+  initRange?: DownloadByteRange;
+  segments: {url: string; duration: number; range?: DownloadByteRange}[];
+}
+
+/** One compatible download combination. Keep id stable across signed URL refreshes. */
+export interface DownloadOption {
+  id: string;
+  quality?: string;
+  audio?: string;
+  /** Self-contained media playlist, master, or complete file. Defaults to Stream.link. */
+  link?: string;
+  type?: 'm3u8' | 'mp4' | 'mkv';
+  /** Select a variant in the master while retaining its default audio group. */
+  variantLink?: string;
+  /** Separate HLS audio playlist to mux with the video. */
+  audioLink?: string;
+  /** Provider-resolved DASH/CMAF tracks instead of a playlist. */
+  tracks?: {video: DownloadTrack; audio?: DownloadTrack};
+}
+
 export interface Stream {
+  /** Optional for downloads. Stream.link and type remain the legacy fallback. */
+  downloadOptions?: DownloadOption[];
   server: string;
   link: string;
   type: string;
@@ -96,9 +127,11 @@ export interface Info {
   poster?: string;
   logo?: string;
   synopsis: string;
+  isAnime?: boolean;
   imdbId: string;
-  tmdbId?: string;
+  tmdbId?: number | string;
   type: string;
+  quickDownload?: boolean;
   tags?: string[];
   cast?: string[];
   rating?: string;
@@ -107,23 +140,31 @@ export interface Info {
 }
 // getEpisodeLinks
 export interface EpisodeLink {
+  seasonNumber?: number;
+  episodeNumber?: number;
   title: string;
   link: string;
   description?: string;
   image?: string;
+  quickDownload?: boolean;
   skip?: SkipInterval[];
 }
 
 export interface Link {
+  seasonNumber?: number;
   title: string;
   quality?: string;
   episodesLink?: string;
+  quickDownload?: boolean;
   directLinks?: {
+    seasonNumber?: number;
+    episodeNumber?: number;
     title: string;
     link: string;
     type?: "movie" | "series";
     description?: string;
     image?: string;
+    quickDownload?: boolean;
     skip?: SkipInterval[];
   }[];
 }
@@ -335,7 +376,15 @@ interface SettingsNumberField extends SettingsFieldBase {
   max?: number;
 }
 
+export interface SettingsButtonField extends SettingsFieldBase {
+  type: "button";
+  /** Optional button text; defaults to label. */
+  buttonLabel?: string;
+  defaultValue?: never;
+}
+
 export type SettingsField =
+  | SettingsButtonField
   | SettingsTextField
   | SettingsToggleField
   | SettingsSelectField
@@ -350,5 +399,14 @@ export type ProviderContext = {
     url: string,
     options?: OpenWebViewOptions,
   ) => Promise<OpenWebViewResult>;
+  /** Mobile in-app feedback. Optional on earlier hosts. Durations are milliseconds. */
+  toast?: {
+    show(message: string, durationMs?: number): Promise<number>;
+    /** False if the notice expired or was replaced. */
+    update(id: number, message: string, durationMs?: number): Promise<boolean>;
+    dismiss(id: number): Promise<boolean>;
+  };
   kvStore: ProviderKvStore;
+  /** Existing cookies for this source author and URL; does not open a browser. */
+  getCookies?: (url: string) => Promise<Record<string, string>>;
 };
