@@ -54,7 +54,6 @@ flowchart LR
 | Provider | ID (`value`) | Version | Settings UI | Status | Description |
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | **Nuvio Bridge** | `nuvio-bridge` | `1.0.1` | Yes | Active | Universal Nuvio-to-Vega adapter with keyless metadata & Hermes-safe bundler |
-| **EXAMPLE** | `example` | `1.0` | Yes | Active | Upstream Vega template reference provider |
 
 ---
 
@@ -134,7 +133,6 @@ See [`providers/nuvio-bridge/nuvio-plugins/README.md`](./providers/nuvio-bridge/
 │   │   ├── generated/
 │   │   │   └── bundledPlugins.ts         # Auto-generated registry of bundled plugins
 │   │   └── nuvio-plugins/                # Drop-in folder for local Nuvio .js plugins
-│   └── example/                          # Upstream reference provider
 ├── dist/                                 # Compiled CommonJS outputs consumed by Vega
 │   └── nuvio-bridge/
 │       ├── catalog.js
