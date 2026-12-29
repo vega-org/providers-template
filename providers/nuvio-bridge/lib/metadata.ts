@@ -9,6 +9,8 @@ export interface BridgeRef {
   season?: number | null;
   episode?: number | null;
   title?: string;
+  /** True when only an IMDb ID was given and no movie/series type was specified. */
+  typeAmbiguous?: boolean;
 }
 
 export interface NormalizedMeta {
@@ -185,6 +187,7 @@ export function parseBridgeLink(
   fallbackType?: string,
 ): BridgeRef {
   const fallbackMediaType = normalizeMediaType(fallbackType);
+  const hasTypeHint = Boolean(fallbackType && String(fallbackType).trim());
   const input = String(rawLink || "").trim();
 
   if (!input) {
@@ -281,6 +284,7 @@ export function parseBridgeLink(
       imdbId: imdbMatch[1].toLowerCase(),
       season,
       episode,
+      typeAmbiguous: season === null && !hasTypeHint,
     };
   }
 
@@ -524,6 +528,175 @@ export async function fetchTmdbMetaOptional(
   }
 }
 
+const WIKIDATA_ENDPOINT = "https://query.wikidata.org/sparql";
+// Wikidata rejects generic browser user agents, so use a descriptive one.
+const WIKIDATA_HEADERS: Record<string, string> = {
+  "User-Agent": "vega-providers/1.0 (nuvio-bridge)",
+  Accept: "application/sparql-results+json",
+};
+const WIKIDATA_CACHE_PREFIX = "nuvio_wikidata:";
+const WIKIDATA_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const WIKIDATA_RETRY_DELAYS_MS = [800, 1800];
+
+const wikidataMemoryCache = new Map<
+  string,
+  { rows: Array<Record<string, string>>; expiresAt: number }
+>();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getRetryDelayMs(error: any, attempt: number): number {
+  const retryAfter = Number(error?.response?.headers?.["retry-after"]);
+  if (Number.isFinite(retryAfter) && retryAfter > 0) {
+    return Math.min(retryAfter * 1000, 3000);
+  }
+  return WIKIDATA_RETRY_DELAYS_MS[attempt] ?? WIKIDATA_RETRY_DELAYS_MS[WIKIDATA_RETRY_DELAYS_MS.length - 1];
+}
+
+async function runWikidataQuery(
+  sparql: string,
+  providerContext: ProviderContext,
+  signal?: AbortSignal,
+): Promise<Array<Record<string, string>>> {
+  const now = Date.now();
+  const cacheKey = `${WIKIDATA_CACHE_PREFIX}${sparql}`;
+
+  const mem = wikidataMemoryCache.get(cacheKey);
+  if (mem && mem.expiresAt > now) {
+    return mem.rows;
+  }
+
+  const kvStore = providerContext.kvStore;
+  if (kvStore && typeof kvStore.get === "function") {
+    try {
+      const stored = await kvStore.get<{ rows: Array<Record<string, string>>; expiresAt: number }>(
+        cacheKey,
+      );
+      if (stored && Array.isArray(stored.rows) && stored.expiresAt > now) {
+        wikidataMemoryCache.set(cacheKey, { rows: stored.rows, expiresAt: stored.expiresAt });
+        return stored.rows;
+      }
+    } catch {
+      // Ignore cache read failures and continue with a live lookup.
+    }
+  }
+
+  let lastError: any = null;
+  for (let attempt = 0; attempt <= WIKIDATA_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const res = await providerContext.axios.get(WIKIDATA_ENDPOINT, {
+        params: { query: sparql, format: "json" },
+        headers: WIKIDATA_HEADERS,
+        signal,
+        timeout: 8000,
+      });
+      const bindings = res.data?.results?.bindings;
+      const rows: Array<Record<string, string>> = Array.isArray(bindings)
+        ? bindings.map((row: any) => {
+            const out: Record<string, string> = {};
+            for (const key of Object.keys(row || {})) {
+              if (row[key] && typeof row[key].value === "string") {
+                out[key] = row[key].value;
+              }
+            }
+            return out;
+          })
+        : [];
+
+      const expiresAt = Date.now() + WIKIDATA_CACHE_TTL_MS;
+      wikidataMemoryCache.set(cacheKey, { rows, expiresAt });
+      if (kvStore && typeof kvStore.set === "function") {
+        try {
+          await kvStore.set(cacheKey, { rows, expiresAt });
+        } catch {
+          // Ignore cache write failures.
+        }
+      }
+      return rows;
+    } catch (err) {
+      lastError = err;
+      const status = (err as any)?.response?.status;
+      if (status === 429 && attempt < WIKIDATA_RETRY_DELAYS_MS.length && !signal?.aborted) {
+        await sleep(getRetryDelayMs(err, attempt));
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (lastError) {
+    // Failed lookups are not cached so a later call can try again.
+    return [];
+  }
+  return [];
+}
+
+/**
+ * Keyless IMDb ID -> type + TMDB ID lookup via Wikidata (P345 -> P4947/P4983).
+ * Fixes ambiguous Cinemeta results where an IMDb ID exists under both the
+ * movie and the series lookup with different titles.
+ */
+export async function resolveImdbIdInfo(
+  imdbId: string,
+  providerContext: ProviderContext,
+  signal?: AbortSignal,
+): Promise<{ mediaType: BridgeMediaType; tmdbId?: string } | null> {
+  const clean = String(imdbId || "").trim().toLowerCase();
+  if (!/^tt\d+$/.test(clean)) return null;
+  const sparql = `SELECT ?movieTmdb ?tvTmdb WHERE { ?item wdt:P345 "${clean}". OPTIONAL { ?item wdt:P4947 ?movieTmdb. } OPTIONAL { ?item wdt:P4983 ?tvTmdb. } } LIMIT 5`;
+  const rows = await runWikidataQuery(sparql, providerContext, signal);
+  const tvRow = rows.find((r) => r.tvTmdb);
+  if (tvRow) return { mediaType: "tv", tmdbId: tvRow.tvTmdb };
+  const movieRow = rows.find((r) => r.movieTmdb);
+  if (movieRow) return { mediaType: "movie", tmdbId: movieRow.movieTmdb };
+  return null;
+}
+
+async function fetchCinemetaMetaForImdb(
+  imdbId: string,
+  ref: BridgeRef,
+  providerContext: ProviderContext,
+  signal?: AbortSignal,
+): Promise<NormalizedMeta | null> {
+  if (ref.typeAmbiguous) {
+    const info = await resolveImdbIdInfo(imdbId, providerContext, signal);
+    if (info) {
+      const meta = await fetchCinemetaMeta(imdbId, info.mediaType, providerContext, signal);
+      if (meta) {
+        if (!meta.tmdbId && info.tmdbId) meta.tmdbId = info.tmdbId;
+        return meta;
+      }
+    }
+  }
+
+  const primary = await fetchCinemetaMeta(imdbId, ref.mediaType, providerContext, signal);
+  if (primary || !ref.typeAmbiguous) return primary;
+
+  // Without a type hint and no Wikidata answer, try the other Cinemeta type.
+  const otherType: BridgeMediaType = ref.mediaType === "tv" ? "movie" : "tv";
+  return fetchCinemetaMeta(imdbId, otherType, providerContext, signal);
+}
+
+/**
+ * Keyless TMDB ID -> IMDb ID lookup using Wikidata (P4947 movies, P4983 TV).
+ * Used when only a TMDB ID is available and no TMDB API key is configured.
+ */
+export async function resolveTmdbToImdb(
+  tmdbId: string,
+  mediaType: BridgeMediaType,
+  providerContext: ProviderContext,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (!/^\d+$/.test(String(tmdbId || "").trim())) return null;
+  const property = mediaType === "tv" ? "P4983" : "P4947";
+  const sparql = `SELECT ?imdb WHERE { ?item wdt:${property} "${tmdbId}". ?item wdt:P345 ?imdb. } LIMIT 1`;
+  const rows = await runWikidataQuery(sparql, providerContext, signal);
+  const imdb = rows.find((r) => r.imdb)?.imdb || "";
+  return /^tt\d+$/i.test(imdb) ? imdb.toLowerCase() : null;
+}
+
 export async function resolveImdbToTmdb(
   imdbId: string,
   mediaType: BridgeMediaType,
@@ -581,10 +754,22 @@ export async function resolveMetadata(
 ): Promise<NormalizedMeta> {
   // If we have an IMDb ID, Cinemeta is fast, keyless, and gives moviedb_id + full episodes
   if (ref.imdbId) {
-    const meta = await fetchCinemetaMeta(ref.imdbId, ref.mediaType, providerContext, signal);
+    const meta = await fetchCinemetaMetaForImdb(ref.imdbId, ref, providerContext, signal);
     if (meta) {
       if (!meta.tmdbId && ref.tmdbId) meta.tmdbId = ref.tmdbId;
       return meta;
+    }
+  }
+
+  // Keyless TMDB ID -> IMDb ID resolution when only a TMDB ID is available
+  if (ref.tmdbId && !ref.imdbId && !apiKey) {
+    const resolvedImdb = await resolveTmdbToImdb(ref.tmdbId, ref.mediaType, providerContext, signal);
+    if (resolvedImdb) {
+      const meta = await fetchCinemetaMeta(resolvedImdb, ref.mediaType, providerContext, signal);
+      if (meta) {
+        if (!meta.tmdbId) meta.tmdbId = ref.tmdbId;
+        return meta;
+      }
     }
   }
 
