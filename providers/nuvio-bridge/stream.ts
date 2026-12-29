@@ -215,26 +215,27 @@ export const getStream = async function ({
     );
   }
 
-  // Run plugins through a bounded concurrency pool (6 workers) so Android OkHttp
-  // doesn't choke on 40+ simultaneous scraping bursts, with early return once
-  // plenty of streams have resolved.
+  // Run plugins through a bounded concurrency pool (4 workers) because each plugin
+  // can internally issue 3-6 parallel fetch() calls; keeping outer concurrency low
+  // prevents Android OkHttp congestion and lets multi-hop scrapers finish cleanly.
   const startedAt = Date.now();
   const perPluginTimeout =
-    plugins.length > 10 ? Math.min(cfg.PLUGIN_TIMEOUT_MS, 7000) : cfg.PLUGIN_TIMEOUT_MS;
+    plugins.length > 10 ? Math.min(cfg.PLUGIN_TIMEOUT_MS, 10000) : cfg.PLUGIN_TIMEOUT_MS;
   let rawCount = 0;
   let validCount = 0;
 
   const shouldStop = (): boolean => {
     const elapsed = Date.now() - startedAt;
     if (validCount >= 8 && elapsed >= 4000) return true;
+    if (validCount >= 4 && elapsed >= 6500) return true;
     if (validCount >= 1 && elapsed >= 10000) return true;
-    if (elapsed >= 14000) return true;
+    if (elapsed >= 18000) return true;
     return false;
   };
 
   const settled = await runWithConcurrency(
     plugins,
-    6,
+    4,
     async (plugin) => {
       const raw = await withTimeout(
         Promise.resolve().then(() =>

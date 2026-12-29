@@ -866,8 +866,9 @@ export async function loadDynamicPlugins(
   if (targets.length === 0) return [];
 
   // Limit concurrent downloads so Android OkHttp isn't starved on large manifests
-  const perFetchTimeout = targets.length > 10 ? Math.min(cfg.PLUGIN_TIMEOUT_MS, 6000) : cfg.PLUGIN_TIMEOUT_MS;
-  const fetched = await runWithConcurrency(targets, 6, async (target) => {
+  const perFetchTimeout =
+    targets.length > 10 ? Math.min(cfg.PLUGIN_TIMEOUT_MS, 8000) : cfg.PLUGIN_TIMEOUT_MS;
+  const fetched = await runWithConcurrency(targets, 4, async (target) => {
     // Keep remote JS blobs in memory only to avoid flooding Android AsyncStorage
     const code = await fetchTextCached(
       target.url,
