@@ -82,16 +82,28 @@ function pureAtob(input: string): string {
   return output;
 }
 
+function getSafeGlobal(): any {
+  if (typeof globalThis !== "undefined" && globalThis) return globalThis;
+  if (typeof global !== "undefined" && global) return global;
+  if (typeof self !== "undefined" && self) return self;
+  if (typeof window !== "undefined" && window) return window;
+  return undefined;
+}
+
 function getAtob(): (input: string) => string {
-  return typeof (globalThis as any).atob === "function"
-    ? (input: string) => (globalThis as any).atob(input)
-    : pureAtob;
+  const g = getSafeGlobal();
+  if (g && typeof g.atob === "function") {
+    return (input: string) => g.atob(input);
+  }
+  return pureAtob;
 }
 
 function getBtoa(): (input: string) => string {
-  return typeof (globalThis as any).btoa === "function"
-    ? (input: string) => (globalThis as any).btoa(input)
-    : pureBtoa;
+  const g = getSafeGlobal();
+  if (g && typeof g.btoa === "function") {
+    return (input: string) => g.btoa(input);
+  }
+  return pureBtoa;
 }
 
 // Pure-JS UTF-8 helpers for lightweight CryptoJS.enc fallback
@@ -218,9 +230,10 @@ const base64Codec = {
 };
 
 function resolveCryptoJS(providerContext: ProviderContext): any {
+  const g = getSafeGlobal();
   const hostCrypto =
     (providerContext as any)?.CryptoJS ||
-    (globalThis as any)?.CryptoJS ||
+    (g ? g.CryptoJS : null) ||
     null;
   if (hostCrypto) return hostCrypto;
 
