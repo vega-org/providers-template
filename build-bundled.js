@@ -216,6 +216,12 @@ async function buildAll() {
   await buildUtilityFiles();
 
   // Build all providers
+  // Pre-bundle any local Nuvio plugins dropped into providers/nuvio-bridge/nuvio-plugins/
+  if (providerDirs.includes("nuvio-bridge")) {
+    const { bundleNuvioPlugins } = require("./scripts/bundle-nuvio-plugins");
+    await bundleNuvioPlugins();
+  }
+  
   const results = await Promise.all(providerDirs.map(buildProvider));
 
   const totalModules = results.reduce((sum, r) => sum + r.modules.length, 0);
