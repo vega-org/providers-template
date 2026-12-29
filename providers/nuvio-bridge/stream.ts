@@ -9,7 +9,9 @@ import {
   searchCinemeta,
 } from "./lib/metadata";
 import {
+  createFetchDiagnostics,
   createNuvioRuntimeGlobals,
+  FetchDiagnostics,
   isPluginAllowed,
   loadDynamicPlugins,
   LoadedNuvioPlugin,
@@ -22,6 +24,7 @@ function instantiateBundledPlugins(
   timeoutMs: number,
   providerContext: ProviderContext,
   signal?: AbortSignal,
+  stats?: FetchDiagnostics,
 ): LoadedNuvioPlugin[] {
   const loaded: LoadedNuvioPlugin[] = [];
 
@@ -30,7 +33,7 @@ function instantiateBundledPlugins(
       continue;
     }
     try {
-      const env = createNuvioRuntimeGlobals(providerContext, timeoutMs, signal);
+      const env = createNuvioRuntimeGlobals(providerContext, timeoutMs, signal, stats);
       const exported = entry.factory(env);
       const fn =
         typeof exported?.getStreams === "function"
@@ -169,6 +172,7 @@ export const getStream = async function ({
   }
 
   // Gather bundled (Hermes-safe build-time) + dynamic (manifest/URL) plugins
+  const fetchStats = createFetchDiagnostics();
   const loadErrors: string[] = [];
   const plugins: LoadedNuvioPlugin[] = [];
   if (cfg.INCLUDE_BUNDLED_PLUGINS) {
@@ -178,6 +182,7 @@ export const getStream = async function ({
         cfg.PLUGIN_TIMEOUT_MS,
         providerContext,
         signal,
+        fetchStats,
       ),
     );
   }
@@ -188,6 +193,7 @@ export const getStream = async function ({
     providerContext,
     signal,
     loadErrors,
+    fetchStats,
   );
   // Avoid duplicating a plugin already bundled under the same ID
   const seenIds = new Set(plugins.map((p) => p.id.toLowerCase()));
@@ -210,6 +216,7 @@ export const getStream = async function ({
   }
 
   // Run all plugins in parallel with individual timeouts and isolated error handling
+  let rawCount = 0;
   const settled = await runAllSettled(
     plugins.map(async (plugin) => {
       const raw = await withTimeout(
@@ -219,6 +226,8 @@ export const getStream = async function ({
         cfg.PLUGIN_TIMEOUT_MS,
         plugin.name,
       );
+      if (Array.isArray(raw)) rawCount += raw.length;
+      else if (raw && Array.isArray((raw as any).streams)) rawCount += (raw as any).streams.length;
       return mapNuvioStreamsToVega(plugin.name, raw, isDownload);
     }),
   );
@@ -239,10 +248,21 @@ export const getStream = async function ({
   });
 
   const finalStreams = dedupeAndSortStreams(allStreams, isDownload);
-  if (finalStreams.length === 0 && runErrors.length === plugins.length) {
-    throw new Error(
-      `All ${plugins.length} Nuvio plugin(s) failed. First error: ${runErrors[0]}`,
-    );
+  if (finalStreams.length === 0) {
+    const targetDesc =
+      mediaType === "tv" ? `tv/${tmdbId} S${season}E${episode}` : `movie/${tmdbId}`;
+    const parts = [
+      `No playable streams (${targetDesc})`,
+      `plugins=${plugins.length}`,
+      `loadErr=${loadErrors.length}`,
+      `runErr=${runErrors.length}`,
+      `raw=${rawCount}`,
+      `fetch(ok=${fetchStats.ok}, httpErr=${fetchStats.httpErr}, netErr=${fetchStats.netErr})`,
+    ];
+    if (runErrors[0]) parts.push(`firstRunErr=${runErrors[0]}`);
+    if (fetchStats.lastNetErr) parts.push(`lastNet=${fetchStats.lastNetErr}`);
+    else if (fetchStats.lastHttpErr) parts.push(`lastHttp=${fetchStats.lastHttpErr}`);
+    throw new Error(parts.join(" | "));
   }
 
   return finalStreams;

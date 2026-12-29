@@ -2,7 +2,7 @@
   {
     "display_name": "Nuvio Bridge",
     "value": "nuvio-bridge",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "icon": "",
     "type": "global",
     "hasSettings": true,

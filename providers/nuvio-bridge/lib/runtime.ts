@@ -319,10 +319,46 @@ function createHeadersShim(rawHeaders: any) {
   };
 }
 
+export interface FetchDiagnostics {
+  ok: number;
+  httpErr: number;
+  netErr: number;
+  lastHttpErr: string;
+  lastNetErr: string;
+}
+
+export function createFetchDiagnostics(): FetchDiagnostics {
+  return {
+    ok: 0,
+    httpErr: 0,
+    netErr: 0,
+    lastHttpErr: "",
+    lastNetErr: "",
+  };
+}
+
+function mergeHeadersCaseInsensitive(
+  defaults: Record<string, string>,
+  overrides: Record<string, string>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  const overrideLower = new Set(Object.keys(overrides).map((k) => k.toLowerCase()));
+  for (const key of Object.keys(defaults)) {
+    if (!overrideLower.has(key.toLowerCase())) {
+      result[key] = defaults[key];
+    }
+  }
+  for (const key of Object.keys(overrides)) {
+    result[key] = overrides[key];
+  }
+  return result;
+}
+
 function createFetchShim(
   providerContext: ProviderContext,
   timeoutMs: number,
-  fallbackSignal?: AbortSignal,
+  _fallbackSignal?: AbortSignal,
+  stats?: FetchDiagnostics,
 ) {
   const { axios, commonHeaders } = providerContext;
 
@@ -330,49 +366,76 @@ function createFetchShim(
     const requestUrl =
       typeof url === "string" ? url : url && typeof url.url === "string" ? url.url : String(url);
     const method = String(init?.method || "GET").toUpperCase();
-    const requestHeaders = {
-      ...commonHeaders,
-      ...normalizeHeadersInput(init?.headers),
-    };
+    const requestHeaders = mergeHeadersCaseInsensitive(
+      normalizeHeadersInput(commonHeaders),
+      normalizeHeadersInput(init?.headers),
+    );
 
     const reqConfig: any = {
       url: requestUrl,
       method,
       headers: requestHeaders,
-      data: init?.body,
       responseType: "text",
       transformResponse: [(d: any) => d],
       validateStatus: () => true,
       timeout: timeoutMs,
-      signal: init?.signal || fallbackSignal,
-      maxRedirects: init?.redirect === "manual" ? 0 : 10,
     };
+    if (init?.body !== undefined && init?.body !== null) {
+      reqConfig.data = init.body;
+    }
+    if (init?.signal) {
+      reqConfig.signal = init.signal;
+    }
 
-    const res =
-      typeof axios.request === "function"
-        ? await axios.request(reqConfig)
-        : typeof axios === "function"
-          ? await (axios as any)(reqConfig)
-          : method === "GET" || method === "HEAD"
-            ? await (axios as any).get(requestUrl, reqConfig)
-            : await (axios as any)[method.toLowerCase()](requestUrl, init?.body, reqConfig);
+    let res: any;
+    try {
+      res =
+        typeof axios.request === "function"
+          ? await axios.request(reqConfig)
+          : typeof axios === "function"
+            ? await (axios as any)(reqConfig)
+            : method === "GET" || method === "HEAD"
+              ? await (axios as any).get(requestUrl, reqConfig)
+              : await (axios as any)[method.toLowerCase()](requestUrl, init?.body, reqConfig);
+    } catch (err) {
+      if (stats) {
+        stats.netErr++;
+        stats.lastNetErr = `${requestUrl.slice(0, 48)} -> ${err instanceof Error ? err.message : String(err)}`;
+      }
+      throw err;
+    }
+
+    const status = typeof res?.status === "number" ? res.status : res?.data !== undefined ? 200 : 0;
+    const ok = status >= 200 && status < 300;
+    if (stats) {
+      if (ok) stats.ok++;
+      else {
+        stats.httpErr++;
+        stats.lastHttpErr = `${status} ${requestUrl.slice(0, 56)}`;
+      }
+    }
 
     const textBody =
-      typeof res.data === "string"
+      typeof res?.data === "string"
         ? res.data
-        : res.data === undefined || res.data === null
+        : res?.data === undefined || res?.data === null
           ? ""
           : JSON.stringify(res.data);
 
-    const finalUrl = res.request?.responseURL || res.config?.url || requestUrl;
+    let finalUrl = requestUrl;
+    try {
+      finalUrl = res?.request?.responseURL || res?.config?.url || requestUrl;
+    } catch {
+      finalUrl = requestUrl;
+    }
 
     return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      statusText: res.statusText || "",
+      ok,
+      status,
+      statusText: res?.statusText || "",
       url: finalUrl,
       redirected: finalUrl !== requestUrl,
-      headers: createHeadersShim(res.headers),
+      headers: createHeadersShim(res?.headers),
       text: async () => textBody,
       json: async () => JSON.parse(textBody),
       arrayBuffer: async () => {
@@ -383,12 +446,12 @@ function createFetchShim(
         return bytes.buffer;
       },
       clone: () => ({
-        ok: res.status >= 200 && res.status < 300,
-        status: res.status,
-        statusText: res.statusText || "",
+        ok,
+        status,
+        statusText: res?.statusText || "",
         url: finalUrl,
         redirected: finalUrl !== requestUrl,
-        headers: createHeadersShim(res.headers),
+        headers: createHeadersShim(res?.headers),
         text: async () => textBody,
         json: async () => JSON.parse(textBody),
       }),
@@ -400,11 +463,12 @@ export function createNuvioRuntimeGlobals(
   providerContext: ProviderContext,
   timeoutMs: number,
   signal?: AbortSignal,
+  stats?: FetchDiagnostics,
 ): NuvioRuntimeGlobals {
   const axios = providerContext.axios;
   const cheerio = providerContext.cheerio;
   const CryptoJS = resolveCryptoJS(providerContext);
-  const fetch = createFetchShim(providerContext, timeoutMs, signal);
+  const fetch = createFetchShim(providerContext, timeoutMs, signal, stats);
   const atob = getAtob();
   const btoa = getBtoa();
   const moduleObj = { exports: {} as any };
@@ -696,6 +760,7 @@ export async function loadDynamicPlugins(
   providerContext: ProviderContext,
   signal?: AbortSignal,
   errors?: string[],
+  stats?: FetchDiagnostics,
 ): Promise<LoadedNuvioPlugin[]> {
   if (!cfg.ALLOW_DYNAMIC_EXEC) return [];
 
@@ -782,6 +847,7 @@ export async function loadDynamicPlugins(
         providerContext,
         cfg.PLUGIN_TIMEOUT_MS,
         signal,
+        stats,
       );
       return compileDynamicPlugin(target.id, target.name, target.source, code, env, errors);
     }),
