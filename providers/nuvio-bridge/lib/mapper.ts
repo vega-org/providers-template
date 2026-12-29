@@ -26,21 +26,19 @@ function detectStreamType(url: string, rawType?: unknown): string | null {
   const cleanUrl = lowerUrl.split(/[?#]/)[0];
   const explicit = String(rawType || "").toLowerCase().trim();
 
-  // Reject non-playable web/torrent schemes
-  if (
-    lowerUrl.startsWith("magnet:") ||
-    lowerUrl.startsWith("torrent:") ||
-    /\.(html?|php|aspx?|torrent|zip|rar|7z|pdf|jpg|jpeg|png|webp|srt|vtt)$/.test(cleanUrl)
-  ) {
+  // Always reject non-HTTP streaming/torrent schemes
+  if (lowerUrl.startsWith("magnet:") || lowerUrl.startsWith("torrent:")) {
     return null;
   }
 
+  // Check explicit HLS/m3u8 or query/path m3u8 markers BEFORE extension blacklist
+  // (many streaming CDNs disguise HLS playlists under .jpg / .png / .php URLs)
   if (
     explicit === "m3u8" ||
     explicit === "hls" ||
     explicit.includes("mpegurl") ||
     cleanUrl.endsWith(".m3u8") ||
-    lowerUrl.includes(".m3u8?") ||
+    lowerUrl.includes(".m3u8") ||
     lowerUrl.includes("/hls/")
   ) {
     return "m3u8";
@@ -64,7 +62,14 @@ function detectStreamType(url: string, rawType?: unknown): string | null {
     return "mpd";
   }
 
-  // Default unknown direct HTTP(S) media URLs to mp4 only if no obvious webpage path
+  // Reject obvious webpage/asset/subtitle files when no stream type was declared
+  if (
+    /\.(html?|php|aspx?|torrent|zip|rar|7z|pdf|jpg|jpeg|png|webp|srt|vtt)$/.test(cleanUrl)
+  ) {
+    return null;
+  }
+
+  // Default unknown direct HTTP(S) media URLs to mp4
   if (!explicit || explicit === "video" || explicit === "file") {
     return "mp4";
   }
