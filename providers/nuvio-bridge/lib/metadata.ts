@@ -536,6 +536,7 @@ const WIKIDATA_HEADERS: Record<string, string> = {
 };
 const WIKIDATA_CACHE_PREFIX = "nuvio_wikidata:";
 const WIKIDATA_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const WIKIDATA_EMPTY_CACHE_TTL_MS = 5 * 60 * 1000;
 const WIKIDATA_RETRY_DELAYS_MS = [800, 1800];
 
 const wikidataMemoryCache = new Map<
@@ -583,7 +584,6 @@ async function runWikidataQuery(
     }
   }
 
-  let lastError: any = null;
   for (let attempt = 0; attempt <= WIKIDATA_RETRY_DELAYS_MS.length; attempt++) {
     try {
       const res = await providerContext.axios.get(WIKIDATA_ENDPOINT, {
@@ -605,7 +605,10 @@ async function runWikidataQuery(
           })
         : [];
 
-      const expiresAt = Date.now() + WIKIDATA_CACHE_TTL_MS;
+      // Non-empty results rarely change; empty results may be due to missing
+      // data, so keep them only for a short time.
+      const ttlMs = rows.length > 0 ? WIKIDATA_CACHE_TTL_MS : WIKIDATA_EMPTY_CACHE_TTL_MS;
+      const expiresAt = Date.now() + ttlMs;
       wikidataMemoryCache.set(cacheKey, { rows, expiresAt });
       if (kvStore && typeof kvStore.set === "function") {
         try {
@@ -616,7 +619,6 @@ async function runWikidataQuery(
       }
       return rows;
     } catch (err) {
-      lastError = err;
       const status = (err as any)?.response?.status;
       if (status === 429 && attempt < WIKIDATA_RETRY_DELAYS_MS.length && !signal?.aborted) {
         await sleep(getRetryDelayMs(err, attempt));
@@ -626,10 +628,7 @@ async function runWikidataQuery(
     }
   }
 
-  if (lastError) {
-    // Failed lookups are not cached so a later call can try again.
-    return [];
-  }
+  // Failed lookups are not cached so a later call can try again.
   return [];
 }
 
