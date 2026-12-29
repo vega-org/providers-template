@@ -13,6 +13,7 @@ import {
   isPluginAllowed,
   loadDynamicPlugins,
   LoadedNuvioPlugin,
+  runAllSettled,
   withTimeout,
 } from "./lib/runtime";
 
@@ -162,13 +163,13 @@ export const getStream = async function ({
   }
 
   if (!tmdbId) {
-    console.warn(
-      `[nuvio-bridge] Could not resolve tmdbId for link="${link}" (imdbId="${imdbId}").`,
+    throw new Error(
+      `Could not resolve tmdbId for link="${link}" (imdbId="${imdbId}").`,
     );
-    return [];
   }
 
   // Gather bundled (Hermes-safe build-time) + dynamic (manifest/URL) plugins
+  const loadErrors: string[] = [];
   const plugins: LoadedNuvioPlugin[] = [];
   if (cfg.INCLUDE_BUNDLED_PLUGINS) {
     plugins.push(
@@ -186,6 +187,7 @@ export const getStream = async function ({
     mediaType,
     providerContext,
     signal,
+    loadErrors,
   );
   // Avoid duplicating a plugin already bundled under the same ID
   const seenIds = new Set(plugins.map((p) => p.id.toLowerCase()));
@@ -197,15 +199,18 @@ export const getStream = async function ({
   }
 
   if (plugins.length === 0) {
-    console.warn(
-      "[nuvio-bridge] No Nuvio plugins configured. Set NUVIO_MANIFEST_URL or NUVIO_PLUGIN_URLS " +
-        "in config.ts / Provider Settings, or drop .js plugins into providers/nuvio-bridge/nuvio-plugins/ and rebuild.",
+    if (loadErrors.length > 0) {
+      throw new Error(
+        `Nuvio Bridge failed to load plugins (${loadErrors.length} error(s)): ${loadErrors[0]}`,
+      );
+    }
+    throw new Error(
+      "No Nuvio plugins configured. Open Settings and set NUVIO_MANIFEST_URL or NUVIO_PLUGIN_URLS.",
     );
-    return [];
   }
 
   // Run all plugins in parallel with individual timeouts and isolated error handling
-  const settled = await Promise.allSettled(
+  const settled = await runAllSettled(
     plugins.map(async (plugin) => {
       const raw = await withTimeout(
         Promise.resolve().then(() =>
@@ -219,16 +224,26 @@ export const getStream = async function ({
   );
 
   const allStreams: Stream[] = [];
+  const runErrors: string[] = [];
   settled.forEach((result, idx) => {
     if (result.status === "fulfilled") {
       allStreams.push(...result.value);
     } else {
-      console.warn(
-        `[nuvio-bridge] Plugin "${plugins[idx].name}" failed:`,
-        result.reason instanceof Error ? result.reason.message : String(result.reason),
-      );
+      const msg =
+        result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason);
+      runErrors.push(`${plugins[idx].name}: ${msg}`);
+      console.warn(`[nuvio-bridge] Plugin "${plugins[idx].name}" failed:`, msg);
     }
   });
 
-  return dedupeAndSortStreams(allStreams, isDownload);
+  const finalStreams = dedupeAndSortStreams(allStreams, isDownload);
+  if (finalStreams.length === 0 && runErrors.length === plugins.length) {
+    throw new Error(
+      `All ${plugins.length} Nuvio plugin(s) failed. First error: ${runErrors[0]}`,
+    );
+  }
+
+  return finalStreams;
 };

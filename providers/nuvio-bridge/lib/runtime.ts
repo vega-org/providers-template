@@ -322,7 +322,7 @@ function createFetchShim(
       ...normalizeHeadersInput(init?.headers),
     };
 
-    const res = await axios.request({
+    const reqConfig: any = {
       url: requestUrl,
       method,
       headers: requestHeaders,
@@ -333,7 +333,16 @@ function createFetchShim(
       timeout: timeoutMs,
       signal: init?.signal || fallbackSignal,
       maxRedirects: init?.redirect === "manual" ? 0 : 10,
-    });
+    };
+
+    const res =
+      typeof axios.request === "function"
+        ? await axios.request(reqConfig)
+        : typeof axios === "function"
+          ? await (axios as any)(reqConfig)
+          : method === "GET" || method === "HEAD"
+            ? await (axios as any).get(requestUrl, reqConfig)
+            : await (axios as any)[method.toLowerCase()](requestUrl, init?.body, reqConfig);
 
     const textBody =
       typeof res.data === "string"
@@ -421,6 +430,10 @@ export function createNuvioRuntimeGlobals(
     throw new Error(`[nuvio-bridge] Unsupported require("${id}") in Nuvio plugin.`);
   };
 
+  const safeURL = typeof URL !== "undefined" ? URL : (undefined as any);
+  const safeURLSearchParams =
+    typeof URLSearchParams !== "undefined" ? URLSearchParams : (undefined as any);
+
   return {
     require: requireShim,
     module: moduleObj,
@@ -434,8 +447,8 @@ export function createNuvioRuntimeGlobals(
     console,
     setTimeout,
     clearTimeout,
-    URL,
-    URLSearchParams,
+    URL: safeURL,
+    URLSearchParams: safeURLSearchParams,
     AbortController: typeof AbortController !== "undefined" ? AbortController : undefined,
     Promise,
   };
@@ -468,11 +481,27 @@ export function isPluginAllowed(
 
 const memoryCache = new Map<string, { value: string; expiresAt: number }>();
 
+export type SettledOutcome<T> =
+  | { status: "fulfilled"; value: T }
+  | { status: "rejected"; reason: any };
+
+export function runAllSettled<T>(promises: Array<Promise<T>>): Promise<SettledOutcome<T>[]> {
+  return Promise.all(
+    promises.map((p) =>
+      Promise.resolve(p).then(
+        (value): SettledOutcome<T> => ({ status: "fulfilled", value }),
+        (reason): SettledOutcome<T> => ({ status: "rejected", reason }),
+      ),
+    ),
+  );
+}
+
 async function fetchTextCached(
   url: string,
   ttlMs: number,
   providerContext: ProviderContext,
   signal?: AbortSignal,
+  persistToKv = false,
 ): Promise<string> {
   const now = Date.now();
   const cacheKey = `nuvio_cache:${url}`;
@@ -482,7 +511,7 @@ async function fetchTextCached(
     return mem.value;
   }
 
-  if (providerContext.kvStore && ttlMs > 0) {
+  if (persistToKv && providerContext.kvStore && ttlMs > 0) {
     try {
       const stored = await providerContext.kvStore.get<{ value: string; expiresAt: number }>(
         cacheKey,
@@ -510,7 +539,7 @@ async function fetchTextCached(
   if (ttlMs > 0) {
     const entry = { value: text, expiresAt: now + ttlMs };
     memoryCache.set(cacheKey, entry);
-    if (providerContext.kvStore) {
+    if (persistToKv && providerContext.kvStore) {
       providerContext.kvStore.set(cacheKey, entry).catch(() => {});
     }
   }
@@ -577,6 +606,7 @@ function compileDynamicPlugin(
   source: "manifest" | "url",
   code: string,
   env: NuvioRuntimeGlobals,
+  errors?: string[],
 ): LoadedNuvioPlugin | null {
   try {
     // Wrap plugin code in a parameterless inner function so plugins that write
@@ -622,7 +652,9 @@ function compileDynamicPlugin(
             : null;
 
     if (!fn) {
-      console.warn(`[nuvio-bridge] Plugin "${name}" (${id}) does not export getStreams().`);
+      const msg = `Plugin "${name}" (${id}) does not export getStreams().`;
+      console.warn(`[nuvio-bridge] ${msg}`);
+      errors?.push(msg);
       return null;
     }
 
@@ -634,11 +666,13 @@ function compileDynamicPlugin(
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    const fullMsg = `Failed to load "${name}" (${id}): ${msg}`;
     console.warn(
-      `[nuvio-bridge] Failed to dynamically load "${name}" (${id}): ${msg}. ` +
+      `[nuvio-bridge] ${fullMsg}. ` +
         `If running inside Hermes/Vega where dynamic eval or async/await is restricted, ` +
         `drop the plugin .js file into providers/nuvio-bridge/nuvio-plugins/ and run npm run build.`,
     );
+    errors?.push(fullMsg);
     return null;
   }
 }
@@ -648,6 +682,7 @@ export async function loadDynamicPlugins(
   mediaType: "movie" | "tv",
   providerContext: ProviderContext,
   signal?: AbortSignal,
+  errors?: string[],
 ): Promise<LoadedNuvioPlugin[]> {
   if (!cfg.ALLOW_DYNAMIC_EXEC) return [];
 
@@ -666,6 +701,7 @@ export async function loadDynamicPlugins(
         cfg.MANIFEST_CACHE_TTL_MS,
         providerContext,
         signal,
+        true,
       );
       const manifestData = JSON.parse(rawManifest);
       const manifestEntries = extractPluginEntriesFromManifest(
@@ -701,10 +737,10 @@ export async function loadDynamicPlugins(
         });
       }
     } catch (err) {
-      console.warn(
-        `[nuvio-bridge] Failed to fetch/parse NUVIO_MANIFEST_URL (${cfg.NUVIO_MANIFEST_URL}):`,
-        err instanceof Error ? err.message : String(err),
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      const fullMsg = `Manifest fetch failed (${cfg.NUVIO_MANIFEST_URL}): ${msg}`;
+      console.warn(`[nuvio-bridge] ${fullMsg}`);
+      errors?.push(fullMsg);
     }
   }
 
@@ -719,20 +755,22 @@ export async function loadDynamicPlugins(
 
   if (targets.length === 0) return [];
 
-  const fetched = await Promise.allSettled(
+  const fetched = await runAllSettled(
     targets.map(async (target) => {
+      // Keep remote JS blobs in memory only to avoid flooding Android AsyncStorage
       const code = await fetchTextCached(
         target.url,
         cfg.MANIFEST_CACHE_TTL_MS,
         providerContext,
         signal,
+        false,
       );
       const env = createNuvioRuntimeGlobals(
         providerContext,
         cfg.PLUGIN_TIMEOUT_MS,
         signal,
       );
-      return compileDynamicPlugin(target.id, target.name, target.source, code, env);
+      return compileDynamicPlugin(target.id, target.name, target.source, code, env, errors);
     }),
   );
 
@@ -740,6 +778,9 @@ export async function loadDynamicPlugins(
   for (const res of fetched) {
     if (res.status === "fulfilled" && res.value) {
       loaded.push(res.value);
+    } else if (res.status === "rejected") {
+      const msg = res.reason instanceof Error ? res.reason.message : String(res.reason);
+      errors?.push(msg);
     }
   }
   return loaded;

@@ -159,16 +159,27 @@ export function mapNuvioStreamsToVega(
 
     const labelParts = [item.name || item.server || item.provider, item.title]
       .filter((v) => typeof v === "string" && v.trim())
-      .map((v: string) => v.replace(/\s+/g, " ").trim());
+      .map((v: string) =>
+        v
+          .replace(/[\u200b-\u200f\u202a-\u202e\ufeff]/g, "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .filter(Boolean);
 
     const serverLabel =
       labelParts.length > 0
         ? Array.from(new Set(labelParts)).join(" · ")
         : pluginName;
 
-    const finalServer = serverLabel.toLowerCase().includes(pluginName.toLowerCase())
+    const cleanPluginName = pluginName
+      .replace(/[\u200b-\u200f\u202a-\u202e\ufeff]/g, "")
+      .trim();
+    const finalServer = serverLabel
+      .toLowerCase()
+      .includes(cleanPluginName.toLowerCase())
       ? serverLabel
-      : `[${pluginName}] ${serverLabel}`;
+      : `[${cleanPluginName}] ${serverLabel}`;
 
     const quality = normalizeQuality(item.quality, `${item.name || ""} ${item.title || ""}`);
     const headers = normalizeHeaders(item);
