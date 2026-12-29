@@ -15,7 +15,7 @@ import {
   isPluginAllowed,
   loadDynamicPlugins,
   LoadedNuvioPlugin,
-  runAllSettled,
+  runWithConcurrency,
   withTimeout,
 } from "./lib/runtime";
 
@@ -215,26 +215,49 @@ export const getStream = async function ({
     );
   }
 
-  // Run all plugins in parallel with individual timeouts and isolated error handling
+  // Run plugins through a bounded concurrency pool (6 workers) so Android OkHttp
+  // doesn't choke on 40+ simultaneous scraping bursts, with early return once
+  // plenty of streams have resolved.
+  const startedAt = Date.now();
+  const perPluginTimeout =
+    plugins.length > 10 ? Math.min(cfg.PLUGIN_TIMEOUT_MS, 7000) : cfg.PLUGIN_TIMEOUT_MS;
   let rawCount = 0;
-  const settled = await runAllSettled(
-    plugins.map(async (plugin) => {
+  let validCount = 0;
+
+  const shouldStop = (): boolean => {
+    const elapsed = Date.now() - startedAt;
+    if (validCount >= 8 && elapsed >= 4000) return true;
+    if (validCount >= 1 && elapsed >= 10000) return true;
+    if (elapsed >= 14000) return true;
+    return false;
+  };
+
+  const settled = await runWithConcurrency(
+    plugins,
+    6,
+    async (plugin) => {
       const raw = await withTimeout(
         Promise.resolve().then(() =>
           plugin.getStreams(tmdbId, mediaType, season, episode),
         ),
-        cfg.PLUGIN_TIMEOUT_MS,
+        perPluginTimeout,
         plugin.name,
       );
       if (Array.isArray(raw)) rawCount += raw.length;
       else if (raw && Array.isArray((raw as any).streams)) rawCount += (raw as any).streams.length;
-      return mapNuvioStreamsToVega(plugin.name, raw, isDownload);
-    }),
+      const mapped = mapNuvioStreamsToVega(plugin.name, raw, isDownload);
+      validCount += mapped.length;
+      return mapped;
+    },
+    shouldStop,
   );
 
   const allStreams: Stream[] = [];
   const runErrors: string[] = [];
+  let executedCount = 0;
   settled.forEach((result, idx) => {
+    if (!result) return;
+    executedCount++;
     if (result.status === "fulfilled") {
       allStreams.push(...result.value);
     } else {
@@ -253,7 +276,7 @@ export const getStream = async function ({
       mediaType === "tv" ? `tv/${tmdbId} S${season}E${episode}` : `movie/${tmdbId}`;
     const parts = [
       `No playable streams (${targetDesc})`,
-      `plugins=${plugins.length}`,
+      `plugins=${executedCount}/${plugins.length}`,
       `loadErr=${loadErrors.length}`,
       `runErr=${runErrors.length}`,
       `raw=${rawCount}`,

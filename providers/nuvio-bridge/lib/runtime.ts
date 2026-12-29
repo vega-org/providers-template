@@ -754,6 +754,38 @@ function compileDynamicPlugin(
   }
 }
 
+export async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+  shouldStop?: () => boolean,
+): Promise<Array<SettledOutcome<R> | null>> {
+  const results: Array<SettledOutcome<R> | null> = new Array(items.length).fill(null);
+  let nextIndex = 0;
+  const width = Math.max(1, Math.min(limit, items.length));
+
+  const runners: Promise<void>[] = [];
+  for (let w = 0; w < width; w++) {
+    runners.push(
+      (async () => {
+        while (nextIndex < items.length) {
+          if (shouldStop && shouldStop()) break;
+          const idx = nextIndex++;
+          try {
+            const value = await worker(items[idx], idx);
+            results[idx] = { status: "fulfilled", value };
+          } catch (reason) {
+            results[idx] = { status: "rejected", reason };
+          }
+        }
+      })(),
+    );
+  }
+
+  await Promise.all(runners);
+  return results;
+}
+
 export async function loadDynamicPlugins(
   cfg: NuvioBridgeConfig,
   mediaType: "movie" | "tv",
@@ -833,28 +865,29 @@ export async function loadDynamicPlugins(
 
   if (targets.length === 0) return [];
 
-  const fetched = await runAllSettled(
-    targets.map(async (target) => {
-      // Keep remote JS blobs in memory only to avoid flooding Android AsyncStorage
-      const code = await fetchTextCached(
-        target.url,
-        cfg.MANIFEST_CACHE_TTL_MS,
-        providerContext,
-        signal,
-        false,
-      );
-      const env = createNuvioRuntimeGlobals(
-        providerContext,
-        cfg.PLUGIN_TIMEOUT_MS,
-        signal,
-        stats,
-      );
-      return compileDynamicPlugin(target.id, target.name, target.source, code, env, errors);
-    }),
-  );
+  // Limit concurrent downloads so Android OkHttp isn't starved on large manifests
+  const perFetchTimeout = targets.length > 10 ? Math.min(cfg.PLUGIN_TIMEOUT_MS, 6000) : cfg.PLUGIN_TIMEOUT_MS;
+  const fetched = await runWithConcurrency(targets, 6, async (target) => {
+    // Keep remote JS blobs in memory only to avoid flooding Android AsyncStorage
+    const code = await fetchTextCached(
+      target.url,
+      cfg.MANIFEST_CACHE_TTL_MS,
+      providerContext,
+      signal,
+      false,
+    );
+    const env = createNuvioRuntimeGlobals(
+      providerContext,
+      perFetchTimeout,
+      signal,
+      stats,
+    );
+    return compileDynamicPlugin(target.id, target.name, target.source, code, env, errors);
+  });
 
   const loaded: LoadedNuvioPlugin[] = [];
   for (const res of fetched) {
+    if (!res) continue;
     if (res.status === "fulfilled" && res.value) {
       loaded.push(res.value);
     } else if (res.status === "rejected") {

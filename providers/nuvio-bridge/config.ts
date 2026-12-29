@@ -51,7 +51,7 @@ export const defaultConfig: NuvioBridgeConfig = {
   NUVIO_MANIFEST_URL: "https://eclipsia.dpdns.org/yhzgf093/manifest.json",
   NUVIO_PLUGIN_URLS: [],
   ENABLED_PLUGINS: [],
-  PLUGIN_TIMEOUT_MS: 10000,
+  PLUGIN_TIMEOUT_MS: 7000,
   INCLUDE_BUNDLED_PLUGINS: true,
   ALLOW_DYNAMIC_EXEC: true,
   MANIFEST_CACHE_TTL_MS: 30 * 60 * 1000,

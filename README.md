@@ -8,7 +8,7 @@
 [![Runtime](https://img.shields.io/badge/runtime-React%20Native%20%2F%20Hermes-0ea5e9?style=flat-square)](#hermes-safe-execution-modes)
 [![Metadata](https://img.shields.io/badge/metadata-keyless%20Cinemeta-10b981?style=flat-square)](#configuration)
 [![TypeScript](https://img.shields.io/badge/built%20with-TypeScript%20%2B%20esbuild-3178c6?style=flat-square)](./tsconfig.json)
-[![Version](https://img.shields.io/badge/version-1.0.3-f59e0b?style=flat-square)](./manifest.json)
+[![Version](https://img.shields.io/badge/version-1.0.4-f59e0b?style=flat-square)](./manifest.json)
 
 [Quick Install](#install-in-vega-app) · [Features](#features) · [Configuration](#configuration) · [Bundled Plugins](#hermes-safe-execution-modes) · [Development](#development)
 
@@ -53,7 +53,7 @@ flowchart LR
 
 | Provider | ID (`value`) | Version | Settings UI | Status | Description |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **Nuvio Bridge** | `nuvio-bridge` | `1.0.3` | Yes | Active | Universal Nuvio-to-Vega adapter with keyless metadata & Hermes-safe bundler |
+| **Nuvio Bridge** | `nuvio-bridge` | `1.0.4` | Yes | Active | Universal Nuvio-to-Vega adapter with keyless metadata & Hermes-safe bundler |
 
 ---
 
