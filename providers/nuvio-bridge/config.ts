@@ -41,6 +41,13 @@ export interface NuvioBridgeConfig {
   MANIFEST_CACHE_TTL_MS: number;
 
   /**
+   * When true, waits for all enabled plugins to finish before returning streams.
+   * When false (default), returns shortly after the first stream(s) arrive (3.5s
+   * grace window) and warms the remaining plugins in the background cache.
+   */
+  LOAD_ALL_SERVERS: boolean;
+
+  /**
    * OPTIONAL TMDB API key fallback.
    * Leave empty to use free, keyless Cinemeta metadata resolution.
    */
@@ -55,5 +62,6 @@ export const defaultConfig: NuvioBridgeConfig = {
   INCLUDE_BUNDLED_PLUGINS: true,
   ALLOW_DYNAMIC_EXEC: true,
   MANIFEST_CACHE_TTL_MS: 30 * 60 * 1000,
+  LOAD_ALL_SERVERS: false,
   TMDB_API_KEY: "",
 };

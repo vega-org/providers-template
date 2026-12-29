@@ -40,6 +40,7 @@ export async function resolveBridgeConfig(
       timeoutMs,
       includeBundled,
       allowDynamic,
+      loadAllServers,
       tmdbApiKey,
     ] = await Promise.all([
       kvStore.get<string>("NUVIO_MANIFEST_URL"),
@@ -48,6 +49,7 @@ export async function resolveBridgeConfig(
       kvStore.get<number | string>("PLUGIN_TIMEOUT_MS"),
       kvStore.get<boolean>("INCLUDE_BUNDLED_PLUGINS"),
       kvStore.get<boolean>("ALLOW_DYNAMIC_EXEC"),
+      kvStore.get<boolean>("LOAD_ALL_SERVERS"),
       kvStore.get<string>("TMDB_API_KEY"),
     ]);
 
@@ -76,6 +78,10 @@ export async function resolveBridgeConfig(
 
     if (typeof allowDynamic === "boolean") {
       cfg.ALLOW_DYNAMIC_EXEC = allowDynamic;
+    }
+
+    if (typeof loadAllServers === "boolean") {
+      cfg.LOAD_ALL_SERVERS = loadAllServers;
     }
 
     if (typeof tmdbApiKey === "string" && tmdbApiKey.trim()) {

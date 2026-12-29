@@ -55,6 +55,13 @@ export const getSettingsSchema = async function ({
       defaultValue: defaultConfig.ALLOW_DYNAMIC_EXEC,
     },
     {
+      key: "LOAD_ALL_SERVERS",
+      type: "toggle",
+      label: "Load All Servers Before Playing",
+      description: "Wait for all plugins to finish (slower start, more servers on first open)",
+      defaultValue: defaultConfig.LOAD_ALL_SERVERS,
+    },
+    {
       key: "TMDB_API_KEY",
       type: "text",
       label: "TMDB API Key (Optional)",
