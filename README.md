@@ -117,7 +117,9 @@ The `manifest.json` file located in the root of the repository defines the metad
 
 - **Purpose:** Fetches streaming and downloadable links/sources for a given item.
 - **Exports:**
-  - `getStream({ link, type, signal, providerContext, isDownload })`: Returns an array of `Stream` objects with streaming info.
+  - `getStream({ link, type, signal, providerContext, isDownload, onStream })`: Returns the full `Stream[]`. Optionally call `onStream?.(stream)` as each server is found.
+
+Always return the complete array, including streams passed to `onStream`. Older apps only read the return value. Newer apps merge updates by link, server, and type so the same entry appears once. For Quick Download, return the preferred server first. Keep emitting only while the request is active.
   - **`isDownload?: boolean` parameter:**
     - When `true`, the user is downloading the media (quick download or download sheet). Providers can prioritize download-friendly or download-only servers at the top of the returned array.
     - When `false` or omitted, providers should prioritize streaming-friendly servers (e.g. HLS/m3u8, direct streaming web players).
